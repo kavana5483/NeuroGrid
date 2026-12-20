@@ -1,0 +1,121 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeuroGrid - neuro-genetic demand forecasting and power allocation</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#ffffff;--panel:#ffffff;--soft:#f6f6f4;--line:#dcdcd6;--tx:#1c1f23;--mut:#5f6670;--ac:#1f4e79;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 "Source Sans 3","Segoe UI",system-ui,sans-serif;display:flex;min-height:100vh}
+nav{width:210px;background:var(--soft);border-right:1px solid var(--line);padding:20px 0;position:sticky;top:0;height:100vh}
+nav h1{font:600 20px "Source Serif 4",Georgia,serif;margin:0 20px 18px;color:var(--tx)}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;color:var(--mut);padding:8px 20px;cursor:pointer;font:inherit}
+nav button:hover{color:var(--tx)}nav button.on{color:var(--tx);border-left-color:var(--ac);font-weight:600;background:#fff}
+main{flex:1;padding:28px 32px;max-width:1200px}section{display:none}section.on{display:block}
+h2{font:600 26px "Source Serif 4",Georgia,serif;margin:0 0 16px}h3{margin:0 0 8px;font-size:15px;font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0;margin-bottom:16px;border:1px solid var(--line);border-radius:3px}
+.kpi{padding:12px 14px;border-right:1px solid var(--line)}.kpi:last-child{border-right:0}.kpi b{display:block;font-size:20px;font-weight:600}.kpi span{color:var(--mut);font-size:13px}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px}
+button.a{background:var(--ac);color:#fff;border:0;padding:8px 14px;border-radius:3px;cursor:pointer;font:inherit;margin:0 6px 6px 0}button.a:hover{background:#163a5a}button:disabled{opacity:.5}
+input,select{background:#fff;color:var(--tx);border:1px solid #bfc3c8;border-radius:3px;padding:4px 7px;font:inherit}label{display:block;margin:6px 0;color:var(--mut)}label input[type=range]{width:50%;vertical-align:middle;accent-color:var(--ac)}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}th{font-weight:600;background:var(--soft)}a{color:var(--ac)}
+.empty{color:var(--mut);padding:20px;text-align:center}
+#toast{position:fixed;right:16px;bottom:16px;background:#fff;border:1px solid var(--ac);padding:10px 14px;border-radius:3px;display:none;max-width:420px;box-shadow:0 2px 8px rgba(0,0,0,.12)}#toast.err{border-color:var(--bad)}
+.ld{color:var(--mut)}canvas{max-height:280px}.flow{stroke-dasharray:8 6;animation:d 1s linear infinite}.rev{animation-direction:reverse}@keyframes d{to{stroke-dashoffset:-14}}
+@media(prefers-reduced-motion:reduce){.flow{animation:none}}@media(max-width:800px){body{display:block}nav{width:auto;height:auto;position:static}nav button{display:inline-block;width:auto}}
+</style></head><body>
+<nav><h1>NeuroGrid</h1>
+<button data-p="ov" class="on">Overview</button><button data-p="ds">Dataset</button><button data-p="fc">Demand forecasting</button><button data-p="op">Genetic optimization</button>
+<button data-p="gr">Grid simulator</button><button data-p="sc">What-if scenarios</button><button data-p="ev">Genetic evolution</button><button data-p="hi">History and reports</button></nav>
+<main>
+<section id="ov" class="on"><h2>Overview</h2><div id="kpis" class="grid"></div><div id="ovEmpty" class="card empty">No optimization yet. Generate data, train the network, then run the optimizer.</div>
+<div class="card"><button class="a" onclick="pipelineAll()">Run full pipeline (train, forecast, optimize)</button><span id="pipeSt" class="ld"></span></div>
+<div class="g2"><div class="card"><h3>Baseline vs GA delivered power (MW)</h3><canvas id="c1"></canvas></div><div class="card"><h3>Source-wise power, GA (MW)</h3><canvas id="c2"></canvas></div>
+<div class="card"><h3>GA convergence (fitness J, lower is better)</h3><canvas id="c3"></canvas></div><div class="card"><h3>Actual vs predicted demand (test set, last 7 days, MW)</h3><canvas id="c4"></canvas></div></div></section>
+
+<section id="ds"><h2>Dataset management</h2><div class="card"><p>Data is <b>simulated</b> (synthetic, 4 zones, hourly) unless you upload your own CSV.</p>
+<button class="a" onclick="genData()">Generate new synthetic data</button><label style="display:inline">Upload CSV <input type="file" id="up" accept=".csv" onchange="upload()"></label>
+<a href="/api/dataset/sample.csv"><button class="a">Download sample CSV</button></a><div id="dsInfo"></div></div><div class="card"><h3>Preview (first 50 rows)</h3><div style="overflow:auto;max-height:300px" id="prev"></div></div></section>
+
+<section id="fc"><h2>Demand forecasting (ANN)</h2><div class="card"><label>Epochs <input id="ep" type="number" value="60" min="5" max="300"></label>
+<button class="a" onclick="trainNN()">Train / retrain network</button><button class="a" onclick="doForecast()">Forecast next 24 h</button><span id="trSt" class="ld"></span>
+<p>Model: MLP (48-24 ReLU, Adam, MSE) on lag-1/24/168 demand, temperature, humidity, hour sin/cos, weekday, holiday, zone. Chronological 70/15/15 split; scaling fitted on training data only. Test metrics use one-step-ahead prediction with observed lags.</p><div id="mt"></div></div>
+<div class="g2"><div class="card"><h3>Training vs validation loss (MSE, scaled)</h3><canvas id="c5"></canvas></div><div class="card"><h3>24 h forecast by zone (MW)</h3><canvas id="c6"></canvas><div id="fcInfo"></div></div></div></section>
+
+<section id="op"><h2>Genetic optimization</h2><div class="g2"><div class="card"><h3>Objective weights (J = Σ wᵢ·termᵢ, terms normalised)</h3><div id="wts"></div><h3>GA parameters</h3><div id="gap"></div></div>
+<div class="card"><h3>System configuration</h3><div id="cfgs"></div><label><input type="checkbox" id="dr"> Apply demand response (shift 15% flexible commercial/industrial load)</label>
+<button class="a" id="runBtn" onclick="runOpt()">Run optimization</button><span id="opSt" class="ld"></span></div></div>
+<div class="card"><h3>Result</h3><div id="opRes" class="empty">Run the optimizer to see results.</div></div></section>
+
+<section id="gr"><h2>Smart grid simulator (simplified schematic)</h2><div class="card"><label>Hour step <input type="range" id="hr" min="0" max="23" value="0" oninput="drawGrid()"> <b id="hrL"></b></label>
+<svg id="svg" viewBox="0 0 720 380" style="width:100%;max-width:820px"></svg><div id="zInfo" class="empty">Click a zone to inspect it. Green: demand met. Amber: &lt;100% met. Red: &lt;90% met.</div></div></section>
+
+<section id="sc"><h2>What-if scenarios</h2><div class="card"><label>Scenario <select id="sn"><option value="surge" data-p="20">Demand surge</option><option value="conv_reduction" data-p="30">Conventional capacity reduction</option><option value="cloudy" data-p="60">Cloudy weather (solar reduction)</option><option value="battery_off" data-p="0">Battery unavailable</option><option value="heatwave" data-p="8">Extreme temperature (+°C, re-forecasts)</option><option value="industrial_spike" data-p="40">Industrial demand spike</option><option value="combined" data-p="0">Combined supply shortage</option></select></label>
+<label>Magnitude (% or °C) <input id="sp" type="number" value="20"></label><button class="a" onclick="runScen()">Run normal vs scenario</button><span id="scSt" class="ld"></span><div id="scRes" class="empty">Run a scenario to compare it with normal operation.</div></div></section>
+
+<section id="ev"><h2>Genetic evolution</h2><div class="card"><button class="a" onclick="replay()">Replay stored generations</button><span class="ld" id="evSt">Replays the stored history of the last run (computation already finished).</span><div id="evInfo"></div></div>
+<div class="g2"><div class="card"><h3>Best / average fitness per generation</h3><canvas id="c7"></canvas></div><div class="card"><h3>Population diversity (mean gene std)</h3><canvas id="c8"></canvas></div><div class="card"><h3>Best delivered schedule at selected generations (MW)</h3><canvas id="c9"></canvas></div></div></section>
+
+<section id="hi"><h2>Experiment history and reports</h2><div class="card"><button class="a" onclick="loadHist()">Refresh</button><div id="hist" class="empty">No saved runs.</div><div id="cmp"></div></div></section>
+</main><div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);let R=null,CH={},SEL=[];const Z=["Residential","Commercial","Industrial","Essential"],COL=["#1f4e79","#b45309","#2f6f4f","#7a4f9a","#9a3412","#475569"];
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button,section").forEach(e=>e.classList.remove("on"));b.classList.add("on");$(b.dataset.p).classList.add("on");if(b.dataset.p=="hi")loadHist();if(b.dataset.p=="gr")drawGrid()});
+function toast(m,e){const t=$("toast");t.textContent=m;t.className=e?"err":"";t.style.display="block";clearTimeout(t._t);t._t=setTimeout(()=>t.style.display="none",5000)}
+async function api(p,o,load){try{if(load)$(load).textContent=" working...";const r=await fetch(p,o);const j=await r.json();if(!r.ok)throw new Error(j.detail||r.statusText);return j}catch(e){toast(e.message,1);throw e}finally{if(load)$(load).textContent=""}}
+const post=(p,b,l)=>api(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})},l);
+function mk(id,type,labels,sets,opt={}){if(CH[id])CH[id].destroy();CH[id]=new Chart($(id),{type,data:{labels,datasets:sets.map((s,i)=>({borderColor:COL[i%6],backgroundColor:COL[i%6]+(type=="bar"?"cc":"33"),pointRadius:0,borderWidth:2,...s}))},options:{responsive:true,animation:false,plugins:{legend:{labels:{color:"#57606a"}}},scales:{x:{ticks:{color:"#57606a"},stacked:!!opt.stack},y:{ticks:{color:"#57606a"},grid:{color:"#e5e7eb"},stacked:!!opt.stack,title:{display:!!opt.y,text:opt.y,color:"#57606a"}}}}})}
+const f=(v,d=1)=>v==null?"n/a":Number(v).toFixed(d),sum=a=>a.reduce((x,y)=>x+y,0);
+async function status(){const s=await api("/api/dataset/status");$("dsInfo").innerHTML=`<p>${s.rows} rows, ${s.start} → ${s.end}. Source: ${Object.keys(s.sources).join(", ")}. Model trained: <b>${s.model_trained?"yes":"no"}</b></p>`;
+ $("prev").innerHTML=tbl(await api("/api/dataset/preview"));const sm=await api("/api/dataset/summary");$("dsInfo").innerHTML+=`<table><tr><th>Zone</th><th>Mean MW</th><th>Min</th><th>Max</th><th>Std</th></tr>${Object.entries(sm.per_zone).map(([z,v])=>`<tr><td>${z}</td><td>${v.mean}</td><td>${v.min}</td><td>${v.max}</td><td>${v.std}</td></tr>`).join("")}</table><p>Missing values: ${sm.missing}</p>`}
+function tbl(r){if(!r.length)return"";const k=Object.keys(r[0]);return`<table><tr>${k.map(x=>`<th>${x}</th>`).join("")}</tr>${r.map(x=>`<tr>${k.map(c=>`<td>${x[c]}</td>`).join("")}</tr>`).join("")}</table>`}
+async function genData(){await post("/api/dataset/generate",{},"dsInfo");toast("New simulated dataset generated. Retrain the model.");status()}
+async function upload(){const fd=new FormData();fd.append("file",$("up").files[0]);const r=await api("/api/dataset/upload",{method:"POST",body:fd});toast("Uploaded: "+JSON.stringify(r.report)+". Retrain the model.");status()}
+function showTrain(m){$("mt").innerHTML=`<table><tr><th>Model</th><th>MAE (MW)</th><th>RMSE (MW)</th><th>R²</th><th>MAPE %</th></tr>${[["ANN",m.ann],["Previous-day baseline",m.baseline_prev_day]].map(([n,v])=>`<tr><td>${n}</td><td>${f(v.MAE,2)}</td><td>${f(v.RMSE,2)}</td><td>${f(v.R2,4)}</td><td>${f(v.MAPE,2)}</td></tr>`).join("")}</table><p>Best epoch ${m.best_epoch}; train/val/test rows ${m.split.n_train}/${m.split.n_val}/${m.split.n_test}</p>`;
+ mk("c5","line",m.train_loss.map((_,i)=>i+1),[{label:"train",data:m.train_loss},{label:"validation",data:m.val_loss}],{y:"MSE"});
+ const s=m.series;mk("c4","line",s.t.map(x=>x.slice(5,13)),[{label:"actual",data:s.actual},{label:"ANN",data:s.predicted},{label:"prev-day",data:s.baseline,borderDash:[4,4]}],{y:"MW"})}
+async function trainNN(){showTrain(await post("/api/train",{epochs:+$("ep").value},"trSt"));toast("Model trained and saved.")}
+async function doForecast(){const r=await post("/api/forecast",{});mk("c6","line",r.hours.map(h=>h+":00"),Z.map((z,i)=>({label:z,data:r.demand.map(d=>d[i])})),{y:"MW"});$("fcInfo").innerHTML=`<p>Total ${f(r.total_mwh,0)} MWh. Predicted peak <b>${f(r.peak_mw,0)} MW</b> at ${r.peak_time}.</p>`}
+const W={cost:["Cost",1],unserved:["Unserved demand",10],loss:["Losses",1],peak:["Peak load",1],curtail:["Curtailment",.5],essential:["Essential shortfall",20]};
+const G={pop:["Population",60,10,200,1],gens:["Generations",120,5,300,1],cx:["Crossover rate",.8,0,1,.05],mut:["Mutation rate",.05,0,1,.01],seed:["Seed",1,0,9999,1]};
+const C={conv_cap:["Conventional capacity MW",650,0,1500,10],batt_cap:["Battery MWh",400,0,1500,10],batt_pmax:["Battery power MW",100,0,500,5],conv_cost:["Conventional cost $/MWh",60,1,300,1],solar_cost:["Solar cost $/MWh",5,0,100,1],wind_cost:["Wind cost $/MWh",8,0,100,1],eff_c:["Charge efficiency",.95,.5,1,.01],eff_d:["Discharge efficiency",.95,.5,1,.01],renew_scale:["Renewable availability ×",1,0,2,.05]};
+const sl=(p,id,[n,v,a,b,s])=>`<label>${n} <input type="range" id="${p}${id}" min="${a}" max="${b}" step="${s}" value="${v}" oninput="this.nextElementSibling.textContent=this.value"><b>${v}</b></label>`;
+$("wts").innerHTML=Object.entries(W).map(([k,[n,v]])=>sl("w_",k,[n,v,0,50,.5])).join("");$("gap").innerHTML=Object.entries(G).map(([k,v])=>sl("g_",k,v)).join("");$("cfgs").innerHTML=Object.entries(C).map(([k,v])=>sl("c_",k,v)).join("");
+const rd=(p,o)=>Object.fromEntries(Object.keys(o).map(k=>[k,+$(p+k).value]));
+const body=()=>({weights:rd("w_",W),ga:(g=>({pop:g.pop,gens:g.gens,cx:g.cx,mut:g.mut,seed:g.seed}))(rd("g_",G)),config:rd("c_",C),demand_response:$("dr").checked});
+async function runOpt(){$("runBtn").disabled=true;try{R=await post("/api/optimize",body(),"opSt");show();toast("Run #"+R.id+" saved.")}finally{$("runBtn").disabled=false}}
+async function pipelineAll(){await trainNN();await doForecast();await runOpt()}
+function metricRows(g,b,imp){const r=[["Total cost ($)","cost",0,1],["Unserved energy (MWh)","unserved_mwh",1,1],["Peak delivered (MW)","peak_mw",0,1],["Distribution losses (MWh)","loss_mwh",1,1],["Renewable utilisation (%)","renew_util",1,0],["Essential-service satisfaction (%)","essential_sat",1,0]];
+ return`<table><tr><th>Metric</th><th>Baseline</th><th>GA</th><th>Improvement</th></tr>${r.map(([n,k,d])=>`<tr><td>${n}</td><td>${f(b[k],d)}</td><td>${f(g[k],d)}</td><td>${imp[k]==null?"n/a":f(imp[k],1)+"%"}</td></tr>`).join("")}<tr><td>Execution time (s)</td><td>${f(R.baseline_seconds,3)}</td><td>${f(R.ga_info.seconds,1)}</td><td></td></tr></table>`}
+function show(){if(!R)return;$("ovEmpty").style.display="none";const g=R.ga,F=R.forecast,H=R.hours.map(h=>h+":00");
+ $("kpis").innerHTML=[["Forecast demand",f(F.total_mwh,0)+" MWh"],["Max supply capacity",f(F.capacity,0)+" MW"],["Predicted peak",f(F.peak_mw,0)+" MW @"+F.peak_hour+":00"],["Optimized cost","$"+f(g.cost,0)],["Unserved energy",f(g.unserved_mwh,1)+" MWh"],["Renewable use",f(g.renew_util,1)+"%"]].map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join("");
+ const tot=m=>m.A.map(r=>sum(r));mk("c1","line",H,[{label:"Forecast demand",data:R.demand.map(sum),borderDash:[4,4]},{label:"Baseline",data:tot(R.base)},{label:"GA",data:tot(g)}],{y:"MW"});
+ mk("c2","bar",H,[{label:"Conventional",data:g.conv},{label:"Renewable",data:g.ru},{label:"Battery (+dis/-chg)",data:g.B}],{stack:1,y:"MW"});
+ const h=R.ga_info.history;mk("c3","line",h.best.map((_,i)=>i),[{label:"best",data:h.best},{label:"average",data:h.avg}]);
+ $("opRes").className="";$("opRes").innerHTML=metricRows(g,R.base,R.improvement_pct)+`<h3 style="margin-top:12px">Objective contributions (GA)</h3><table>${Object.entries(g.components).map(([k,v])=>`<tr><td>${W[k][0]}</td><td>${f(v,4)}</td></tr>`).join("")}</table>
+ <p>J=${f(g.J,4)} (initial population best ${f(R.ga_info.initial_best,4)}). Constraint check: balance residual ${g.balance_residual.toExponential(1)} MW, SoC ${f(g.soc_min,0)}–${f(g.soc_max,0)} MWh, repaired ${f(g.repaired_mw,0)} MW of infeasible requests.</p>
+ <h3>Why this allocation</h3><ul>${R.explanations.map(e=>`<li>${e}</li>`).join("")}</ul>${R.demand_response?`<h3>Demand response</h3><p>Peak ${f(R.demand_response.peak_before,0)} → ${f(R.demand_response.peak_after,0)} MW; shifted ${f(R.demand_response.shifted_mwh,0)} MWh (preserved: ${R.demand_response.energy_preserved}); est. savings $${f(R.demand_response.est_savings,0)}. Essential load untouched.</p><div style="max-height:160px;overflow:auto"><table>${R.demand_response.schedule.map(s=>`<tr><td>${s.hour}:00</td><td>${s.zone}</td><td>${f(s.delta_mw,1)} MW</td></tr>`).join("")}</table></div>`:""}
+ <p><a href="/api/export/${R.id}.csv">Export CSV</a> · <a href="/api/report/${R.id}" target="_blank">Printable report</a></p>`;
+ $("evInfo").innerHTML=`<p>Params: ${JSON.stringify(R.ga_info.params)}. Improvement over initial population: ${f(pct(R.ga_info.initial_best,R.ga_info.final_best),1)}%</p>`;evPlot(h.best.length);drawGrid()}
+const pct=(a,b)=>a?(a-b)/a*100:null;
+function evPlot(n){const h=R.ga_info.history,L=h.best.slice(0,n).map((_,i)=>i);mk("c7","line",L,[{label:"best",data:h.best.slice(0,n)},{label:"average",data:h.avg.slice(0,n)}]);mk("c8","line",L,[{label:"diversity",data:h.diversity.slice(0,n)}]);
+ const s=R.ga_info.snapshots.filter(x=>x.gen<n);mk("c9","line",R.hours.map(x=>x+":00"),s.map(x=>({label:"gen "+x.gen,data:x.served})),{y:"MW"})}
+function replay(){if(!R)return toast("Run the optimizer first.",1);let n=1,N=R.ga_info.history.best.length;const t=setInterval(()=>{evPlot(n);$("evSt").textContent=` replaying stored generation ${n-1}/${N-1}`;if(++n>N)clearInterval(t)},60)}
+function drawGrid(){const s=$("svg");if(!R){s.innerHTML="";return}const t=+$("hr").value;$("hrL").textContent=R.hours[t]+":00";const g=R.ga,A=g.A[t];
+ const ru=g.ru[t],sol=R.solar[t],wd=R.wind[t],rs=ru*(sol/Math.max(sol+wd,1e-9)),rw=ru-rs,B=g.B[t];
+ const src=[["Conventional",g.conv[t],60],["Solar",rs,150],["Wind",rw,240],["Battery",Math.abs(B),320]];let h=`<rect x="300" y="160" width="70" height="60" rx="8" fill="#f6f6f4" stroke="#444"/><text x="335" y="195" fill="#1c1f23" text-anchor="middle">Hub</text>`;
+ src.forEach(([n,v,y],i)=>{const c=v>0.5?"#1f4e79":"#e5e7eb",rev=i==3&&B<0;h+=`<line x1="${rev?300:130}" y1="${y}" x2="${rev?130:300}" y2="${rev?y:190}" stroke="${c}" stroke-width="${1+v/25}" class="${v>.5?"flow"+(rev?" rev":""):""}"/><rect x="20" y="${y-22}" width="110" height="44" rx="6" fill="#ffffff" stroke="#9ca3af"/><text x="75" y="${y-3}" fill="#1c1f23" text-anchor="middle">${n}</text><text x="75" y="${y+14}" fill="#57606a" text-anchor="middle">${f(v,0)} MW${i==3?(B<0?" chg":" dis"):""}</text>`});
+ Z.forEach((z,i)=>{const y=[50,140,230,320][i],d=R.demand[t][i],r=A[i]/Math.max(d,1e-9),c=r>=.999?"#15803d":r>=.9?"#b45309":"#b91c1c";h+=`<line x1="370" y1="190" x2="560" y2="${y}" stroke="${c}" stroke-width="${1+A[i]/25}" class="flow"/><g onclick="zone(${i})" style="cursor:pointer"><rect x="560" y="${y-24}" width="140" height="48" rx="6" fill="#ffffff" stroke="${c}" stroke-width="2"/><text x="630" y="${y-5}" fill="#1c1f23" text-anchor="middle">${z}</text><text x="630" y="${y+13}" fill="#57606a" text-anchor="middle">${f(A[i],0)} / ${f(d,0)} MW</text></g>`});s.innerHTML=h}
+function zone(i){const t=+$("hr").value,d=R.demand[t][i],a=R.ga.A[t][i];$("zInfo").className="";$("zInfo").innerHTML=`<b>${Z[i]}</b> at ${R.hours[t]}:00. Predicted demand ${f(d,1)} MW, allocated ${f(a,1)} MW, unmet ${f(d-a,1)} MW. Priority: ${i==3?"highest (essential)":"normal"}.`}
+async function runScen(){const o=$("sn").selectedOptions[0],p=+$("sp").value;const r=await post("/api/scenario",{...body(),scenario:{name:o.value,pct:o.value=="heatwave"?p:p/100}},"scStSp".slice(0,4)=="scSt"?"scSt":"");
+ const n=r.normal.ga,s=r.scenario.ga,k=[["Unserved (MWh)","unserved_mwh",1],["Essential supply (%)","essential_sat",1],["Cost ($)","cost",0],["Peak (MW)","peak_mw",0],["Renewable use (%)","renew_util",1]];
+ $("scRes").className="";$("scRes").innerHTML=`<table><tr><th>Metric</th><th>Normal</th><th>${o.text}</th></tr>${k.map(([a,b,d])=>`<tr><td>${a}</td><td>${f(n[b],d)}</td><td>${f(s[b],d)}</td></tr>`).join("")}</table><h3>Recommended allocation changes</h3><ul>${r.changes.map(c=>`<li>${c}</li>`).join("")}</ul><canvas id="c10"></canvas>`;
+ mk("c10","line",r.normal.hours.map(h=>h+":00"),[{label:"Normal delivered",data:r.normal.ga.A.map(sum)},{label:"Scenario demand",data:r.scenario.demand.map(sum),borderDash:[4,4]},{label:"Scenario delivered",data:r.scenario.ga.A.map(sum)}],{y:"MW"});R=r.scenario;show();toast("Scenario run #"+r.id+" saved.")}
+$("sn").onchange=e=>$("sp").value=e.target.selectedOptions[0].dataset.p;
+async function loadHist(){const h=await api("/api/history");if(!h.length){$("hist").className="empty";$("hist").textContent="No saved runs.";return}$("hist").className="";
+ $("hist").innerHTML=`<table><tr><th></th><th>#</th><th>Time</th><th>Kind</th><th>Label</th><th>Cost</th><th>Unserved MWh</th><th>J</th><th></th></tr>${h.map(x=>`<tr><td><input type="checkbox" onchange="pick(${x.id},this.checked)"></td><td>${x.id}</td><td>${x.ts}</td><td>${x.kind}</td><td>${x.label}</td><td>${f(x.cost,0)}</td><td>${f(x.unserved_mwh,1)}</td><td>${f(x.J,3)}</td><td><a href="#" onclick="reload(${x.id});return false">Reload</a> · <a href="/api/export/${x.id}.csv">CSV</a> · <a href="/api/report/${x.id}" target="_blank">Report</a></td></tr>`).join("")}</table><button class="a" onclick="compare()">Compare two selected</button>`}
+function pick(i,c){SEL=SEL.filter(x=>x!=i);if(c)SEL.push(i)}
+async function compare(){if(SEL.length!=2)return toast("Select exactly two runs.",1);const r=await api(`/api/compare?a=${SEL[0]}&b=${SEL[1]}`);const k=["J","cost","unserved_mwh","peak_mw","loss_mwh","renew_util","essential_sat"];
+ $("cmp").innerHTML=`<h3>Comparison</h3><table><tr><th>Metric</th><th>Run ${r.a.id}</th><th>Run ${r.b.id}</th></tr>${k.map(x=>`<tr><td>${x}</td><td>${f(r.a[x],3)}</td><td>${f(r.b[x],3)}</td></tr>`).join("")}<tr><td>Parameters</td><td><small>${JSON.stringify(r.a.params)}</small></td><td><small>${JSON.stringify(r.b.params)}</small></td></tr></table>`}
+async function reload(i){const r=await api("/api/history/"+i);R=r.result.scenario&&!r.result.ga?r.result.scenario:r.result;R.id=i;show();toast("Run #"+i+" reloaded (see Overview).")}
+status().then(()=>api("/api/model")).then(showTrain).catch(()=>{});
+</script></body></html>
